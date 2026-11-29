@@ -1,4 +1,4 @@
-import { GENERATORS, MAX_HEADLINES, TICKERS, newGame, type GameState } from './engine'
+import { GENERATORS, MAX_HEADLINES, TICKERS, newGame, seedHistory, type GameState } from './engine'
 
 export const SAVE_KEY = 'ticker-tycoon-save-v1'
 const VERSION = 1
@@ -31,14 +31,15 @@ export function deserialize(text: string, now: number): GameState | null {
   const gens = state.generators as Record<string, unknown> | undefined
   if (!prices || !shares || !history || !gens) return null
 
-  for (const t of TICKERS) {
+  for (const [i, t] of TICKERS.entries()) {
     const p = prices[t.symbol]
     const n = shares[t.symbol]
     const h = history[t.symbol]
     if (!isNum(p) || p <= 0 || !isNum(n) || n < 0 || !Array.isArray(h) || !h.every(isNum)) return null
     base.prices[t.symbol] = p
     base.shares[t.symbol] = n
-    base.history[t.symbol] = h.length ? h : [p]
+    // Old or short histories are back-filled so sparklines draw straight away.
+    base.history[t.symbol] = h.length >= 2 ? h : seedHistory(t, p, state.seed as number + i)
   }
   for (const g of GENERATORS) {
     const level = gens[g.id]

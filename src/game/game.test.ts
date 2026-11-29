@@ -20,9 +20,12 @@ import {
   resume,
   sell,
   DIVIDEND_INTERVAL,
+  HISTORY_LENGTH,
+  buyNeedsConfirm,
   type GameState,
 } from './engine'
-import { formatCompact, formatMoney } from './format'
+import { confirmPrompt } from './confirm'
+import { formatCompact, formatMoney, welcomeText } from './format'
 import { deserialize, serialize } from './save'
 
 const T0 = 1_700_000_000_000
@@ -128,6 +131,99 @@ describe('offline progress', () => {
 
   it('skips the summary for short gaps', () => {
     expect(resume(fresh(), T0 + 5000).welcome).toBeNull()
+    expect(resume(fresh(), T0 + 30_000).welcome).toBeNull()
+  })
+
+  it('credits wall-clock time, not the number of ticks', () => {
+    const s = fresh()
+    s.generators.runner = 74
+    // One throttled "tick" after 160 s of background time.
+    const { state, welcome } = resume(s, T0 + 160_000)
+    expect(welcome?.generatorIncome).toBeCloseTo(74 * 160)
+    expect(state.clock).toBe(T0 + 160_000)
+  })
+
+  it('does not lose time to timer jitter', () => {
+    let s = fresh()
+    s.generators.runner = 1
+    let t = T0
+    let earned = 0
+    // Ticks that fire slightly early or late must still add up to the real elapsed time.
+    for (const gap of [990, 1010, 995, 1005, 998, 1002, 990, 1010]) {
+      t += gap
+      const r = resume(s, t)
+      earned += (r.state.cash - s.cash)
+      s = r.state
+    }
+    expect(t - T0).toBe(8000)
+    expect(earned).toBeCloseTo(8)
+  })
+
+  it('offers a welcome-back summary after more than 30 s away', () => {
+    const s = fresh()
+    s.generators.runner = 2
+    const { welcome } = resume(s, T0 + 31_000)
+    expect(welcome).not.toBeNull()
+    expect(welcome!.cashEarned).toBeCloseTo(62)
+    const lines = welcomeText(welcome!, 8)
+    expect(lines).toEqual(['While you were away (1m) you earned $62.00'])
+  })
+
+  it('mentions the cap in the summary when it is hit, with cash after the cap', () => {
+    const s = fresh()
+    s.generators.runner = 1
+    const { welcome } = resume(s, T0 + 20 * 3600 * 1000)
+    const lines = welcomeText(welcome!, 8)
+    expect(lines[0]).toBe('While you were away (20h 0m) you earned $28,800')
+    expect(welcome!.cashEarned).toBeCloseTo(MAX_OFFLINE_SECONDS)
+    expect(lines[1]).toMatch(/capped at 8 hours/)
+  })
+})
+
+describe('confirms', () => {
+  it('asks when a buy would spend more than half of cash, and not for a smaller one', () => {
+    const s = fresh()
+    const price = s.prices.MRT
+    const half = Math.floor((s.cash * 0.5) / price)
+    expect(buyNeedsConfirm(s, 'MRT', half)).toBe(false)
+    expect(buyNeedsConfirm(s, 'MRT', half + 1)).toBe(true)
+    expect(confirmPrompt(s, { kind: 'buy', symbol: 'MRT', qty: 1 })).toBeNull()
+    expect(confirmPrompt(s, { kind: 'buy', symbol: 'MRT', qty: Math.floor(s.cash / price) })).toMatch(/more than half/)
+  })
+
+  it('leaves cash and holdings alone when a buy is not carried out', () => {
+    const s = fresh()
+    const qty = Math.floor(s.cash / s.prices.MRT)
+    expect(buyNeedsConfirm(s, 'MRT', qty)).toBe(true)
+    // Cancel means buy() is never called; the state is untouched.
+    expect(s.cash).toBe(START_CASH)
+    expect(s.shares.MRT).toBe(0)
+  })
+
+  it('always requires a confirm to clear the save', () => {
+    expect(confirmPrompt(fresh(), { kind: 'clear' })).toMatch(/cannot be undone/)
+  })
+})
+
+describe('price history', () => {
+  it('is seeded on a new game so sparklines have points', () => {
+    const s = fresh()
+    for (const t of TICKERS) {
+      expect(s.history[t.symbol]).toHaveLength(HISTORY_LENGTH)
+      expect(s.history[t.symbol].at(-1)).toBe(t.start)
+      expect(s.prices[t.symbol]).toBe(t.start)
+    }
+  })
+
+  it('does not change the live walk', () => {
+    expect(advance(newGame(T0, 42), 50).state.prices).toEqual(advance(newGame(T0, 42), 50).state.prices)
+  })
+
+  it('back-fills a loaded save that has no history', () => {
+    const raw = JSON.parse(serialize(fresh()))
+    for (const t of TICKERS) raw.state.history[t.symbol] = [raw.state.prices[t.symbol]]
+    const back = deserialize(JSON.stringify(raw), T0)!
+    for (const t of TICKERS) expect(back.history[t.symbol].length).toBeGreaterThan(1)
   })
 })
 

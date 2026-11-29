@@ -46,3 +46,18 @@ export function formatDuration(seconds: number): string {
   if (m > 0) return `${m} min ${sec} s`
   return `${sec} s`
 }
+
+/** Time away for the welcome-back line: "5m", or "2h 5m" once it passes an hour. */
+export function formatAway(seconds: number): string {
+  const totalMin = Math.max(1, Math.round(seconds / 60))
+  const h = Math.floor(totalMin / 60)
+  const m = totalMin % 60
+  return h > 0 ? `${h}h ${m}m` : `${m}m`
+}
+
+/** The welcome-back headline, plus a cap note when the offline limit was hit. */
+export function welcomeText(w: { awaySeconds: number; cashEarned: number; capped: boolean }, capHours: number): string[] {
+  const lines = [`While you were away (${formatAway(w.awaySeconds)}) you earned ${formatMoney(w.cashEarned)}`]
+  if (w.capped) lines.push(`Offline earnings are capped at ${capHours} hours.`)
+  return lines
+}
