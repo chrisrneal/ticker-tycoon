@@ -106,11 +106,11 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
   const prices: Record<string, number> = {}
   const history: Record<string, number[]> = {}
   const shares: Record<string, number> = {}
-  for (const t of TICKERS) {
+  TICKERS.forEach((t, i) => {
     prices[t.symbol] = t.start
-    history[t.symbol] = [t.start]
+    history[t.symbol] = seedHistory(t, t.start, seed + i)
     shares[t.symbol] = 0
-  }
+  })
   return {
     cash: START_CASH,
     shares,
@@ -124,6 +124,22 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     elapsed: 0,
     clock: now,
   }
+}
+
+/**
+ * Pre-fills a price history that ends exactly at `price`, so sparklines have points straight
+ * away. Uses its own generator; the live random walk is untouched.
+ */
+export function seedHistory(def: TickerDef, price: number, seed: number): number[] {
+  const rng = mulberry32(seed ^ 0x9e3779b9)
+  // Walk backwards from the current price.
+  const out = [price]
+  for (let i = 1; i < HISTORY_LENGTH; i++) {
+    const prev = out[0]
+    const back = prev * Math.exp(-(def.drift + def.vol * gauss(rng)))
+    out.unshift(Math.max(PRICE_FLOOR, Number.isFinite(back) ? back : prev))
+  }
+  return out
 }
 
 // --- randomness -----------------------------------------------------------
@@ -278,10 +294,11 @@ export function resume(state: GameState, now: number): { state: GameState; welco
   const simulatedSeconds = Math.min(Math.floor(awaySeconds), MAX_OFFLINE_SECONDS)
   const capped = awaySeconds > MAX_OFFLINE_SECONDS
   const { state: next, stats } = advance(state, simulatedSeconds)
-  // Anything past the cap, and the sub-second remainder, is dropped.
-  next.clock = now
+  // Keep the sub-second remainder so timer jitter never loses time. Only time past the cap,
+  // or a clock that ran backwards, is dropped.
+  next.clock = capped || now < state.clock ? now : state.clock + simulatedSeconds * 1000
 
-  if (awaySeconds < WELCOME_BACK_MIN_SECONDS) return { state: next, welcome: null }
+  if (awaySeconds <= WELCOME_BACK_MIN_SECONDS) return { state: next, welcome: null }
 
   const moves = TICKERS.map((t) => ({
     symbol: t.symbol,
@@ -344,6 +361,15 @@ export function hireGenerator(state: GameState, id: GeneratorId): ActionResult {
   s.cash -= cost
   s.generators[id] += 1
   return { ok: true, state: s }
+}
+
+/** Spending more than this share of current cash needs a confirm. */
+export const BUY_CONFIRM_SHARE = 0.5
+
+/** True when buying `qty` shares would spend more than half of current cash. */
+export function buyNeedsConfirm(state: GameState, symbol: string, qty: number): boolean {
+  if (!(symbol in state.prices) || !validQty(qty)) return false
+  return state.prices[symbol] * qty > state.cash * BUY_CONFIRM_SHARE
 }
 
 export function canIpo(state: GameState): boolean {

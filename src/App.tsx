@@ -21,7 +21,8 @@ import {
   type GameState,
   type WelcomeBack,
 } from './game/engine'
-import { formatCompact, formatDuration, formatMoney, formatPrice } from './game/format'
+import { confirmPrompt, type Pending } from './game/confirm'
+import { formatCompact, formatMoney, formatPrice, welcomeText } from './game/format'
 import { clearSave, deserialize, loadSave, serialize, writeSave } from './game/save'
 import { Sparkline } from './ui/Sparkline'
 
@@ -40,17 +41,30 @@ export default function App() {
   const [welcome, setWelcome] = useState<WelcomeBack | null>(boot.welcome)
   const [qty, setQty] = useState<Qty>(1)
   const [message, setMessage] = useState('')
+  const [pending, setPending] = useState<{ action: Pending; prompt: string } | null>(null)
   const stateRef = useRef(state)
   stateRef.current = state
 
-  // Catch up to the wall clock every second; long gaps (a backgrounded tab) get a summary too.
+  // Catch up to the wall clock every second. Income comes from elapsed time, not tick count, so
+  // a throttled timer loses nothing. While hidden we pause and settle the whole gap on return.
   useEffect(() => {
-    const id = setInterval(() => {
+    const catchUp = () => {
       const r = resume(stateRef.current, Date.now())
+      stateRef.current = r.state
       setState(r.state)
       if (r.welcome) setWelcome(r.welcome)
+    }
+    const id = setInterval(() => {
+      if (!document.hidden) catchUp()
     }, 1000)
-    return () => clearInterval(id)
+    const onVisible = () => {
+      if (!document.hidden) catchUp()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   // Autosave.
@@ -58,11 +72,14 @@ export default function App() {
     const save = () => writeSave(stateRef.current)
     const id = setInterval(save, 5000)
     window.addEventListener('beforeunload', save)
-    document.addEventListener('visibilitychange', save)
+    const onHide = () => {
+      if (document.hidden) save()
+    }
+    document.addEventListener('visibilitychange', onHide)
     return () => {
       clearInterval(id)
       window.removeEventListener('beforeunload', save)
-      document.removeEventListener('visibilitychange', save)
+      document.removeEventListener('visibilitychange', onHide)
     }
   }, [])
 
@@ -80,6 +97,29 @@ export default function App() {
   const amount = (symbol: string, mode: 'buy' | 'sell') => {
     if (qty !== 'max') return qty
     return mode === 'buy' ? maxBuyable(state, symbol) : state.shares[symbol] ?? 0
+  }
+
+  const ask = (action: Pending, run: () => void) => {
+    const prompt = confirmPrompt(stateRef.current, action)
+    if (prompt) setPending({ action, prompt })
+    else run()
+  }
+
+  const doBuy = (symbol: string) => {
+    const n = amount(symbol, 'buy')
+    ask({ kind: 'buy', symbol, qty: n }, () => act((s) => buy(s, symbol, n)))
+  }
+
+  const confirmPending = () => {
+    const p = pending
+    setPending(null)
+    if (!p) return
+    if (p.action.kind === 'buy') {
+      const { symbol, qty } = p.action
+      act((s) => buy(s, symbol, qty))
+    } else {
+      clearAll()
+    }
   }
 
   const doIpo = () => {
@@ -112,8 +152,9 @@ export default function App() {
     setMessage('Save imported.')
   }
 
-  const doClear = () => {
-    if (!window.confirm('Clear your save and start over? This cannot be undone.')) return
+  const doClear = () => ask({ kind: 'clear' }, clearAll)
+
+  const clearAll = () => {
     clearSave()
     const fresh = newGame(Date.now())
     stateRef.current = fresh
@@ -172,7 +213,7 @@ export default function App() {
                     <div className={`price ${price >= prev ? 'up' : 'down'}`}>{formatPrice(price)}</div>
                   </div>
                   <div className="actions">
-                    <button onClick={() => act((s) => buy(s, t.symbol, amount(t.symbol, 'buy')))}>Buy</button>
+                    <button onClick={() => doBuy(t.symbol)}>Buy</button>
                     <button onClick={() => act((s) => sell(s, t.symbol, amount(t.symbol, 'sell')))}>Sell</button>
                   </div>
                 </li>
@@ -248,10 +289,11 @@ export default function App() {
         <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="wb">
           <div className="card">
             <h2 id="wb">Welcome back</h2>
-            <p>You were away for {formatDuration(welcome.awaySeconds)}.</p>
-            {welcome.capped && (
-              <p className="muted small">Only the first {MAX_OFFLINE_SECONDS / 3600} hours were counted.</p>
-            )}
+            {welcomeText(welcome, MAX_OFFLINE_SECONDS / 3600).map((line, i) => (
+              <p key={line} className={i > 0 ? 'muted small' : undefined}>
+                {line}
+              </p>
+            ))}
             <dl>
               <dt>Cash earned</dt>
               <dd>{formatMoney(welcome.cashEarned)}</dd>
@@ -272,6 +314,23 @@ export default function App() {
             <button className="primary" onClick={() => setWelcome(null)}>
               Back to the board
             </button>
+          </div>
+        </div>
+      )}
+
+      {pending && (
+        <div className="overlay" role="alertdialog" aria-modal="true" aria-labelledby="cf">
+          <div className="card">
+            <h2 id="cf">Are you sure?</h2>
+            <p>{pending.prompt}</p>
+            <div className="actions">
+              <button onClick={() => setPending(null)} autoFocus>
+                Cancel
+              </button>
+              <button className={pending.action.kind === 'clear' ? 'danger' : 'primary'} onClick={confirmPending}>
+                {pending.action.kind === 'clear' ? 'Clear save' : 'Buy'}
+              </button>
+            </div>
           </div>
         </div>
       )}

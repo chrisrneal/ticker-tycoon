@@ -18,7 +18,7 @@ body {
   font: 16px/1.4 system-ui, sans-serif;
 }
 
-main { max-width: 640px; margin: 0 auto; padding: 0 16px 48px; }
+main { max-width: 640px; margin: 0 auto; padding: 0 16px calc(96px + env(safe-area-inset-bottom)); }
 h1 { font-size: 1.4rem; margin: 16px 0 4px; }
 h2 { font-size: 1.1rem; margin: 24px 0 8px; }
 ul { list-style: none; margin: 0; padding: 0; }
@@ -60,7 +60,7 @@ button.danger { border-color: var(--down); color: var(--down); }
 
 .qty, .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .qty { margin-bottom: 8px; }
-.actions button, .actions .button { flex: 1; }
+.actions button, .actions .button { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
 
 .tickers li, .staff li {
   background: var(--panel);
@@ -90,7 +90,7 @@ button.danger { border-color: var(--down); color: var(--down); }
 .card dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 12px 0; }
 .card dd { margin: 0; text-align: right; font-weight: 600; }
 .card ul { margin-bottom: 16px; }
-.card button { width: 100%; }
+.card > button { width: 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
   .price { transition: color 0.3s ease; }
