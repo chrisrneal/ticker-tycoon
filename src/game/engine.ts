@@ -1,3 +1,6 @@
+import { formatMoney } from './format'
+import { milestoneProgress, MILESTONES, type Metrics } from './milestones'
+
 export type Sector =
   | 'Forestry'
   | 'Mining'
@@ -23,28 +26,33 @@ export interface TickerDef {
 
 // All names are fictional.
 export const TICKERS: TickerDef[] = [
-  { symbol: 'MRT', name: 'Maple Ridge Timber', sector: 'Forestry', start: 42, drift: 0.00005, vol: 0.004, yield: 0.0012 },
-  { symbol: 'CCM', name: 'Cobalt Crown Mining', sector: 'Mining', start: 88, drift: 0.00008, vol: 0.007, yield: 0.0008 },
-  { symbol: 'NGP', name: 'Northern Grid Power', sector: 'Utilities', start: 65, drift: 0.00003, vol: 0.0025, yield: 0.002 },
-  { symbol: 'LGC', name: 'Lakeview Grocer', sector: 'Consumer', start: 30, drift: 0.00004, vol: 0.003, yield: 0.0016 },
-  { symbol: 'ABW', name: 'Aurora Bitworks', sector: 'Technology', start: 150, drift: 0.0001, vol: 0.009, yield: 0.0003 },
-  { symbol: 'PGC', name: 'Prairie Grain Co-op', sector: 'Agriculture', start: 24, drift: 0.00004, vol: 0.0045, yield: 0.0014 },
-  { symbol: 'HLT', name: 'Harbourline Transit', sector: 'Transport', start: 55, drift: 0.00005, vol: 0.0055, yield: 0.001 },
-  { symbol: 'BHL', name: 'Beacon Health Labs', sector: 'Health', start: 110, drift: 0.00007, vol: 0.0065, yield: 0.0006 },
+  { symbol: 'MRT', name: 'Maple Ridge Timber', sector: 'Forestry', start: 42, drift: 0.00005, vol: 0.011, yield: 0.0012 },
+  { symbol: 'CCM', name: 'Cobalt Crown Mining', sector: 'Mining', start: 88, drift: 0.00008, vol: 0.018, yield: 0.0008 },
+  { symbol: 'NGP', name: 'Northern Grid Power', sector: 'Utilities', start: 65, drift: 0.00003, vol: 0.007, yield: 0.002 },
+  { symbol: 'LGC', name: 'Lakeview Grocer', sector: 'Consumer', start: 30, drift: 0.00004, vol: 0.009, yield: 0.0016 },
+  { symbol: 'ABW', name: 'Aurora Bitworks', sector: 'Technology', start: 150, drift: 0.0001, vol: 0.024, yield: 0.0003 },
+  { symbol: 'PGC', name: 'Prairie Grain Co-op', sector: 'Agriculture', start: 24, drift: 0.00004, vol: 0.012, yield: 0.0014 },
+  { symbol: 'HLT', name: 'Harbourline Transit', sector: 'Transport', start: 55, drift: 0.00005, vol: 0.015, yield: 0.001 },
+  { symbol: 'BHL', name: 'Beacon Health Labs', sector: 'Health', start: 110, drift: 0.00007, vol: 0.017, yield: 0.0006 },
 ]
 
-export const START_CASH = 10_000
+export const START_CASH = 1_000
 export const PRICE_FLOOR = 0.5
 export const HISTORY_LENGTH = 40
 export const DIVIDEND_INTERVAL = 15
 export const MAX_OFFLINE_SECONDS = 8 * 3600
-export const IPO_THRESHOLD = 1_000_000
-export const IPO_BONUS = 0.1
+export const IPO_THRESHOLD = 150_000
+/** Each IPO adds this much to the Fund Reputation multiplier. */
+export const IPO_BONUS = 0.5
+/** Staff output doubles at each of these levels. */
+export const LEVEL_BONUS_AT = [10, 25, 50]
 export const MAX_HEADLINES = 10
+/** Chance per second that a news event hits a ticker. */
+export const EVENT_CHANCE = 0.02
 /** Gaps shorter than this are just caught up silently, with no welcome-back summary. */
 export const WELCOME_BACK_MIN_SECONDS = 30
 
-export type GeneratorId = 'runner' | 'analyst' | 'trader'
+export type GeneratorId = 'runner' | 'analyst' | 'trader' | 'quant' | 'manager' | 'desk' | 'syndicate'
 
 export interface GeneratorDef {
   id: GeneratorId
@@ -57,11 +65,29 @@ export interface GeneratorDef {
 
 export const GENERATORS: GeneratorDef[] = [
   { id: 'runner', name: 'Runner', blurb: 'Fetches coffee and tips.', baseCost: 100, perSecond: 1 },
-  { id: 'analyst', name: 'Analyst', blurb: 'Spots small edges.', baseCost: 1_200, perSecond: 12 },
-  { id: 'trader', name: 'Auto-trader', blurb: 'Trades while you sleep.', baseCost: 15_000, perSecond: 150 },
+  { id: 'analyst', name: 'Analyst', blurb: 'Spots small edges.', baseCost: 1_000, perSecond: 8 },
+  { id: 'trader', name: 'Auto-trader', blurb: 'Trades while you sleep.', baseCost: 8_000, perSecond: 50 },
+  { id: 'quant', name: 'Quant Desk', blurb: 'Models everything twice.', baseCost: 50_000, perSecond: 280 },
+  { id: 'manager', name: 'Portfolio Manager', blurb: 'Rebalances before lunch.', baseCost: 300_000, perSecond: 1_500 },
+  { id: 'desk', name: 'Trading Desk', blurb: 'A full floor of screens.', baseCost: 1_800_000, perSecond: 8_000 },
+  { id: 'syndicate', name: 'Syndicate', blurb: 'Moves markets, politely.', baseCost: 10_000_000, perSecond: 42_000 },
 ]
 
 export const COST_GROWTH = 1.15
+
+/** Output multiplier for a staff level: ×2 at each level in LEVEL_BONUS_AT. */
+export function levelMultiplier(level: number): number {
+  return 2 ** LEVEL_BONUS_AT.filter((l) => level >= l).length
+}
+
+/** The next level at which this staff tier doubles, or null once all bonuses are earned. */
+export function nextLevelBonus(level: number): number | null {
+  return LEVEL_BONUS_AT.find((l) => l > level) ?? null
+}
+
+export function emptyGenerators(): Record<GeneratorId, number> {
+  return Object.fromEntries(GENERATORS.map((g) => [g.id, 0])) as Record<GeneratorId, number>
+}
 
 export interface MarketEvent {
   sector?: Sector
@@ -78,6 +104,10 @@ export interface GameState {
   history: Record<string, number[]>
   generators: Record<GeneratorId, number>
   ipos: number
+  /** Ids of completed milestones, in the order they were earned. */
+  milestones: string[]
+  /** Optional sound effects. Off until the player turns them on. */
+  soundOn: boolean
   events: MarketEvent[]
   headlines: string[]
   seed: number
@@ -90,6 +120,8 @@ export interface GameState {
 export interface TickStats {
   dividends: number
   generatorIncome: number
+  /** Milestones completed during this advance. */
+  milestones: string[]
 }
 
 export interface WelcomeBack {
@@ -116,8 +148,10 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     shares,
     prices,
     history,
-    generators: { runner: 0, analyst: 0, trader: 0 },
+    generators: emptyGenerators(),
     ipos: 0,
+    milestones: [],
+    soundOn: false,
     events: [],
     headlines: ['Markets open. Good luck out there.'],
     seed: seed >>> 0,
@@ -177,9 +211,15 @@ export function generatorCost(id: GeneratorId, level: number): number {
   return Math.ceil(def.baseCost * COST_GROWTH ** level)
 }
 
+/** Cash per second from one staff tier before the Fund Reputation multiplier. */
+export function generatorOutput(id: GeneratorId, level: number): number {
+  const def = GENERATORS.find((g) => g.id === id)!
+  return def.perSecond * level * levelMultiplier(level)
+}
+
 export function generatorIncome(s: Pick<GameState, 'generators' | 'ipos'>): number {
   let perSecond = 0
-  for (const g of GENERATORS) perSecond += g.perSecond * s.generators[g.id]
+  for (const g of GENERATORS) perSecond += generatorOutput(g.id, s.generators[g.id])
   return perSecond * multiplier(s.ipos)
 }
 
@@ -192,16 +232,16 @@ export function dividendDue(s: GameState): number {
 // --- events ---------------------------------------------------------------
 
 const BOOM = [
-  '{x} jumps on a surprise supply deal',
-  '{x} rallies after a strong quarter',
-  'Analysts upgrade {x}',
-  'Demand surges for {x}',
+  'surges on a surprise supply deal',
+  'rallies after a strong quarter',
+  'jumps on an analyst upgrade',
+  'climbs as demand outpaces forecasts',
 ]
 const DIP = [
-  '{x} slides on a weak outlook',
-  '{x} dips after a delayed shipment',
-  'Analysts downgrade {x}',
-  'Cost worries weigh on {x}',
+  'slides on a weak outlook',
+  'dips after a delayed shipment',
+  'falls on an analyst downgrade',
+  'drops as costs weigh on margins',
 ]
 
 function pick<T>(rng: () => number, xs: T[]): T {
@@ -212,31 +252,68 @@ function addHeadline(s: GameState, text: string): void {
   s.headlines = [text, ...s.headlines].slice(0, MAX_HEADLINES)
 }
 
-/** Starts an event now: a one-off price jump plus a temporary drift bias, with a headline. */
+/**
+ * Starts an event now: a one-off price jump plus a temporary drift bias, with a headline that
+ * names the ticker and the size of the move. Events with a `symbol` hit that ticker alone;
+ * events with a `sector` hit every ticker in it.
+ */
 export function applyEvent(s: GameState, ev: MarketEvent, boom: boolean, jump: number, label: string): void {
   s.events.push(ev)
+  let tagged = ''
   for (const t of TICKERS) {
     if (ev.symbol ? t.symbol === ev.symbol : t.sector === ev.sector) {
       s.prices[t.symbol] = Math.max(PRICE_FLOOR, s.prices[t.symbol] * (boom ? 1 + jump : 1 - jump))
+      if (ev.symbol) tagged = `${t.symbol}: `
     }
   }
   const pool = boom ? BOOM : DIP
-  addHeadline(s, pool[Math.abs(Math.round(jump * 1000) + label.length) % pool.length].replace('{x}', label))
+  const verb = pool[Math.abs(Math.round(jump * 1000) + label.length) % pool.length]
+  const pct = `${boom ? '+' : '-'}${(jump * 100).toFixed(0)}%`
+  addHeadline(s, `${tagged}${label} ${verb} (${pct})`)
 }
 
 function maybeSpawnEvent(s: GameState, rng: () => number): void {
-  if (rng() > 0.012) return
+  if (rng() > EVENT_CHANCE) return
   const boom = rng() < 0.5
-  const jump = 0.03 + rng() * 0.07
+  const jump = 0.06 + rng() * 0.1
   const bias = (boom ? 1 : -1) * (0.0008 + rng() * 0.0015)
   const secondsLeft = 20 + Math.floor(rng() * 40)
-  if (rng() < 0.5) {
-    const t = pick(rng, TICKERS)
-    applyEvent(s, { symbol: t.symbol, bias, secondsLeft }, boom, jump, t.name)
-  } else {
-    const sector = pick(rng, TICKERS).sector
-    applyEvent(s, { sector, bias, secondsLeft }, boom, jump, `${sector} stocks`)
+  const t = pick(rng, TICKERS)
+  applyEvent(s, { symbol: t.symbol, bias, secondsLeft }, boom, jump, t.name)
+}
+
+// --- milestones -----------------------------------------------------------
+
+export function metricsOf(s: GameState): Metrics {
+  return {
+    netWorth: netWorth(s),
+    generators: s.generators,
+    ipos: s.ipos,
+    tickersHeld: TICKERS.filter((t) => (s.shares[t.symbol] ?? 0) > 0).length,
   }
+}
+
+/** Completes every milestone whose goal is met and pays the reward. Mutates `s`. */
+export function settleMilestones(s: GameState): string[] {
+  const earned: string[] = []
+  // A reward can lift net worth past the next rung, so keep going until nothing new lands.
+  for (let again = true; again; ) {
+    again = false
+    for (const p of milestoneProgress(s.milestones, metricsOf(s))) {
+      if (p.done || p.current < p.def.target) continue
+      s.milestones.push(p.def.id)
+      s.cash += p.def.reward
+      addHeadline(s, `Milestone: ${p.def.title}. +${formatMoney(p.def.reward)}`)
+      earned.push(p.def.id)
+      again = true
+    }
+  }
+  return earned
+}
+
+/** Cash paid out by the milestones in `ids`. */
+export function milestoneRewards(ids: string[]): number {
+  return MILESTONES.filter((m) => ids.includes(m.id)).reduce((sum, m) => sum + m.reward, 0)
 }
 
 // --- simulation -----------------------------------------------------------
@@ -251,7 +328,7 @@ function step(s: GameState, rng: () => number, stats: TickStats): void {
     }
     const p = s.prices[t.symbol]
     // Mild pull back towards the starting price keeps long idle runs from drifting to extremes.
-    const pull = -0.0004 * Math.log(p / t.start)
+    const pull = -0.002 * Math.log(p / t.start)
     const next = p * Math.exp(t.drift + pull + bias + t.vol * gauss(rng))
     const price = Math.max(PRICE_FLOOR, Number.isFinite(next) ? next : p)
     s.prices[t.symbol] = price
@@ -276,12 +353,13 @@ function step(s: GameState, rng: () => number, stats: TickStats): void {
 /** Advances the simulation by whole seconds. Returns a new state; the input is untouched. */
 export function advance(state: GameState, seconds: number): { state: GameState; stats: TickStats } {
   const s = structuredClone(state)
-  const stats: TickStats = { dividends: 0, generatorIncome: 0 }
+  const stats: TickStats = { dividends: 0, generatorIncome: 0, milestones: [] }
   const rng = mulberry32(s.seed)
   const n = Math.max(0, Math.floor(seconds))
   for (let i = 0; i < n; i++) step(s, rng, stats)
   s.seed = Math.floor(rng() * 2 ** 32) >>> 0
   s.clock += n * 1000
+  stats.milestones = settleMilestones(s)
   return { state: s, stats }
 }
 
@@ -289,7 +367,10 @@ export function advance(state: GameState, seconds: number): { state: GameState; 
  * Catches the game up to `now`. Time beyond eight hours is ignored. Gaps long enough to
  * deserve one come back with a welcome-back summary.
  */
-export function resume(state: GameState, now: number): { state: GameState; welcome: WelcomeBack | null } {
+export function resume(
+  state: GameState,
+  now: number,
+): { state: GameState; welcome: WelcomeBack | null; stats: TickStats } {
   const awaySeconds = Math.max(0, (now - state.clock) / 1000)
   const simulatedSeconds = Math.min(Math.floor(awaySeconds), MAX_OFFLINE_SECONDS)
   const capped = awaySeconds > MAX_OFFLINE_SECONDS
@@ -298,7 +379,7 @@ export function resume(state: GameState, now: number): { state: GameState; welco
   // or a clock that ran backwards, is dropped.
   next.clock = capped || now < state.clock ? now : state.clock + simulatedSeconds * 1000
 
-  if (awaySeconds <= WELCOME_BACK_MIN_SECONDS) return { state: next, welcome: null }
+  if (awaySeconds <= WELCOME_BACK_MIN_SECONDS) return { state: next, welcome: null, stats }
 
   const moves = TICKERS.map((t) => ({
     symbol: t.symbol,
@@ -309,11 +390,12 @@ export function resume(state: GameState, now: number): { state: GameState; welco
 
   return {
     state: next,
+    stats,
     welcome: {
       awaySeconds,
       simulatedSeconds,
       capped,
-      cashEarned: stats.dividends + stats.generatorIncome,
+      cashEarned: stats.dividends + stats.generatorIncome + milestoneRewards(stats.milestones),
       dividends: stats.dividends,
       generatorIncome: stats.generatorIncome,
       moves,
@@ -337,6 +419,7 @@ export function buy(state: GameState, symbol: string, qty: number): ActionResult
   const s = structuredClone(state)
   s.cash -= cost
   s.shares[symbol] = (s.shares[symbol] ?? 0) + qty
+  settleMilestones(s)
   return { ok: true, state: s }
 }
 
@@ -360,6 +443,7 @@ export function hireGenerator(state: GameState, id: GeneratorId): ActionResult {
   const s = structuredClone(state)
   s.cash -= cost
   s.generators[id] += 1
+  settleMilestones(s)
   return { ok: true, state: s }
 }
 
@@ -378,12 +462,13 @@ export function canIpo(state: GameState): boolean {
 
 /** Resets cash, shares and staff; keeps the market and adds one permanent IPO. */
 export function ipo(state: GameState): ActionResult {
-  if (!canIpo(state)) return { ok: false, error: 'Reach $1M net worth to IPO your fund.' }
+  if (!canIpo(state)) return { ok: false, error: `Reach ${formatMoney(IPO_THRESHOLD)} net worth to IPO your fund.` }
   const s = structuredClone(state)
   s.cash = START_CASH
   for (const t of TICKERS) s.shares[t.symbol] = 0
-  s.generators = { runner: 0, analyst: 0, trader: 0 }
+  s.generators = emptyGenerators()
   s.ipos += 1
   addHeadline(s, `Your fund goes public. Fund Reputation is now ×${multiplier(s.ipos).toFixed(1)}.`)
+  settleMilestones(s)
   return { ok: true, state: s }
 }

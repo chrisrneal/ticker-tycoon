@@ -1,7 +1,9 @@
-import { GENERATORS, MAX_HEADLINES, TICKERS, newGame, seedHistory, type GameState } from './engine'
+import { GENERATORS, MAX_HEADLINES, TICKERS, metricsOf, newGame, seedHistory, type GameState } from './engine'
+import { MILESTONES } from './milestones'
 
 export const SAVE_KEY = 'ticker-tycoon-save-v1'
-const VERSION = 1
+/** v1 was the original release (and the #3 fixes). v2 adds staff tiers, milestones and the sound toggle. */
+const VERSION = 2
 
 export function serialize(state: GameState): string {
   return JSON.stringify({ version: VERSION, state })
@@ -9,7 +11,10 @@ export function serialize(state: GameState): string {
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 
-/** Parses and validates a save. Returns null for anything that is not a usable save. */
+/**
+ * Parses and validates a save, migrating v1 saves forward. Returns null for anything that is
+ * not a usable save.
+ */
 export function deserialize(text: string, now: number): GameState | null {
   let raw: unknown
   try {
@@ -19,7 +24,7 @@ export function deserialize(text: string, now: number): GameState | null {
   }
   if (typeof raw !== 'object' || raw === null) return null
   const { version, state } = raw as { version?: unknown; state?: Record<string, unknown> }
-  if (version !== VERSION || typeof state !== 'object' || state === null) return null
+  if ((version !== 1 && version !== VERSION) || typeof state !== 'object' || state === null) return null
 
   const base = newGame(now, 1)
   if (!isNum(state.cash) || state.cash < 0 || !isNum(state.ipos) || state.ipos < 0) return null
@@ -43,6 +48,8 @@ export function deserialize(text: string, now: number): GameState | null {
   }
   for (const g of GENERATORS) {
     const level = gens[g.id]
+    // Staff tiers added after v1 are simply absent from old saves and start at level 0.
+    if (level === undefined && version === 1) continue
     if (!isNum(level) || level < 0) return null
     base.generators[g.id] = level
   }
@@ -60,6 +67,16 @@ export function deserialize(text: string, now: number): GameState | null {
         (e) => e && isNum(e.bias) && isNum(e.secondsLeft) && (typeof e.symbol === 'string' || typeof e.sector === 'string'),
       )
     : []
+
+  const known = new Set(MILESTONES.map((m) => m.id))
+  if (Array.isArray(state.milestones)) {
+    base.milestones = state.milestones.filter((id): id is string => typeof id === 'string' && known.has(id))
+  } else {
+    // Migrating: mark rungs the player has already reached as done, without paying them again.
+    const m = metricsOf(base)
+    base.milestones = MILESTONES.filter((d) => d.measure(m) >= d.target).map((d) => d.id)
+  }
+  base.soundOn = state.soundOn === true
   return base
 }
 
