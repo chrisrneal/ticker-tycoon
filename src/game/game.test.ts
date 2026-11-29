@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   GENERATORS,
+  IPO_BONUS,
   IPO_THRESHOLD,
+  emptyGenerators,
+  generatorOutput,
   MAX_OFFLINE_SECONDS,
   PRICE_FLOOR,
   START_CASH,
@@ -27,9 +30,15 @@ import {
 import { confirmPrompt } from './confirm'
 import { formatCompact, formatMoney, welcomeText } from './format'
 import { deserialize, serialize } from './save'
+import { MILESTONES } from './milestones'
 
 const T0 = 1_700_000_000_000
 const fresh = (): GameState => newGame(T0, 42)
+/** A game with every milestone already claimed, so rewards do not muddy cash assertions. */
+const quiet = (s: GameState = fresh()): GameState => {
+  s.milestones = MILESTONES.map((m) => m.id)
+  return s
+}
 const must = (r: ReturnType<typeof buy>): GameState => {
   if (!r.ok) throw new Error(r.error)
   return r.state
@@ -86,7 +95,7 @@ describe('trading', () => {
 
 describe('income', () => {
   it('accrues dividends from holdings', () => {
-    const s = must(buy(fresh(), 'NGP', 100))
+    const s = must(buy(quiet({ ...fresh(), cash: 100_000 }), 'NGP', 100))
     const due = dividendDue(s)
     expect(due).toBeGreaterThan(0)
     const { stats } = advance(s, DIVIDEND_INTERVAL)
@@ -109,7 +118,7 @@ describe('income', () => {
       expect(generatorCost(g.id, 0)).toBe(g.baseCost)
       expect(generatorCost(g.id, 10)).toBe(Math.ceil(g.baseCost * 1.15 ** 10))
     }
-    const s = fresh()
+    const s = quiet()
     s.cash = 1000
     const hired = must(hireGenerator(s, 'runner'))
     expect(hired.generators.runner).toBe(1)
@@ -120,7 +129,7 @@ describe('income', () => {
 
 describe('offline progress', () => {
   it('caps simulated time at 8 hours', () => {
-    const s = fresh()
+    const s = quiet()
     s.generators.runner = 1
     const { welcome, state } = resume(s, T0 + 24 * 3600 * 1000)
     expect(welcome?.capped).toBe(true)
@@ -135,16 +144,16 @@ describe('offline progress', () => {
   })
 
   it('credits wall-clock time, not the number of ticks', () => {
-    const s = fresh()
+    const s = quiet()
     s.generators.runner = 74
     // One throttled "tick" after 160 s of background time.
     const { state, welcome } = resume(s, T0 + 160_000)
-    expect(welcome?.generatorIncome).toBeCloseTo(74 * 160)
+    expect(welcome?.generatorIncome).toBeCloseTo(generatorOutput('runner', 74) * 160)
     expect(state.clock).toBe(T0 + 160_000)
   })
 
   it('does not lose time to timer jitter', () => {
-    let s = fresh()
+    let s = quiet()
     s.generators.runner = 1
     let t = T0
     let earned = 0
@@ -160,7 +169,7 @@ describe('offline progress', () => {
   })
 
   it('offers a welcome-back summary after more than 30 s away', () => {
-    const s = fresh()
+    const s = quiet()
     s.generators.runner = 2
     const { welcome } = resume(s, T0 + 31_000)
     expect(welcome).not.toBeNull()
@@ -170,7 +179,7 @@ describe('offline progress', () => {
   })
 
   it('mentions the cap in the summary when it is hit, with cash after the cap', () => {
-    const s = fresh()
+    const s = quiet()
     s.generators.runner = 1
     const { welcome } = resume(s, T0 + 20 * 3600 * 1000)
     const lines = welcomeText(welcome!, 8)
@@ -233,20 +242,20 @@ describe('prestige', () => {
   })
 
   it('resets progress and stacks the multiplier', () => {
-    let s = fresh()
+    let s = quiet()
     s.cash = IPO_THRESHOLD
     s.shares.MRT = 5
     s.generators.analyst = 4
     s = must(ipo(s))
     expect(s.cash).toBe(START_CASH)
     expect(s.shares.MRT).toBe(0)
-    expect(s.generators).toEqual({ runner: 0, analyst: 0, trader: 0 })
+    expect(s.generators).toEqual(emptyGenerators())
     expect(s.ipos).toBe(1)
-    expect(multiplier(s.ipos)).toBeCloseTo(1.1)
+    expect(multiplier(s.ipos)).toBeCloseTo(1 + IPO_BONUS)
     s.generators.runner = 1
-    expect(generatorIncome(s)).toBeCloseTo(1.1)
+    expect(generatorIncome(s)).toBeCloseTo(1 + IPO_BONUS)
     s.cash = IPO_THRESHOLD
-    expect(multiplier(must(ipo(s)).ipos)).toBeCloseTo(1.2)
+    expect(multiplier(must(ipo(s)).ipos)).toBeCloseTo(1 + 2 * IPO_BONUS)
   })
 
   it('counts holdings towards net worth', () => {
